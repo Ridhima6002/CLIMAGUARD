@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.core.config import settings
+from app.core.redaction import redact
 from app.services.weather_service import fetch_open_meteo, parse_open_meteo_observation
 from app.services.risk_engine import compute_flood_risk, compute_heat_risk
 
@@ -151,7 +152,7 @@ async def get_weather_text(lat: float, lng: float, city: str, lang: str = "en") 
             f"_Not a substitute for official IMD forecasts._"
         )
     except Exception as e:
-        logger.warning(f"Weather fetch failed: {e}")
+        logger.warning(f"Weather fetch failed: {redact(e)}")
         return f"⚠️ Unable to fetch weather for {city}. Please try again shortly."
 
 
@@ -191,7 +192,7 @@ async def get_risk_text(lat: float, lng: float, city: str, risk_type: str, lang:
                 + get_text("prototype_disclaimer", lang)
             )
     except Exception as e:
-        logger.warning(f"Risk fetch failed: {e}")
+        logger.warning(f"Risk fetch failed: {redact(e)}")
         return f"⚠️ Unable to compute {risk_type} risk for {city}. Please try again."
 
 
@@ -215,7 +216,7 @@ async def send_telegram_message(chat_id: int, text: str, parse_mode: str = "Mark
             )
             return resp.is_success
     except Exception as e:
-        logger.error(f"Failed to send Telegram message to chat {chat_id}: {e}")
+        logger.error(f"Failed to send Telegram message to chat {chat_id}: {redact(e)}")
         return False
 
 

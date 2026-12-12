@@ -1,4 +1,4 @@
-$base = "http://localhost:8000"
+$base = "http://localhost:8001"
 $ErrorActionPreference = "Continue"
 
 Write-Host "=== CLIMAGUARD Stage 7 Verification ===" -ForegroundColor Cyan

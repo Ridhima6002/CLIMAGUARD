@@ -1,4 +1,5 @@
 import { useRef, useEffect, lazy, Suspense } from 'react'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { motion, useScroll, useTransform } from 'framer-motion'
 import { ArrowRight, MapPin, ChevronDown, Moon, Sun, Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -62,13 +63,16 @@ export function HeroSection({
 
       {/* 3D skyline — full background */}
       <div className="absolute inset-0 z-0">
-        <Suspense fallback={null}>
-          <MumbaiSkyline3D
-            isNight={isNight}
-            condition={condition}
-            className="w-full h-full"
-          />
-        </Suspense>
+        {/* WebGL may be unavailable or fail — degrade to the static background, never blank the page */}
+        <ErrorBoundary variant="silent" name="3D skyline">
+          <Suspense fallback={null}>
+            <MumbaiSkyline3D
+              isNight={isNight}
+              condition={condition}
+              className="w-full h-full"
+            />
+          </Suspense>
+        </ErrorBoundary>
       </div>
 
       {/* Rain/weather particles */}

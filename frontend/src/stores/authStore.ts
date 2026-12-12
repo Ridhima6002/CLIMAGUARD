@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { User, UserRole } from '@/types'
-import { logoutUser } from '@/services/authService'
-import { clearAuthToken, getAuthToken } from '@/services/apiClient'
+import { logoutUser, normalizeUser } from '@/services/authService'
+import { getAuthToken } from '@/services/apiClient'
 
 interface AuthState {
   user: User | null
@@ -30,14 +30,13 @@ export const useAuthStore = create<AuthState>()(
       name: 'climaguard-auth',
       // Only persist the user object — the token lives in localStorage separately
       partialize: (state) => ({ user: state.user }),
-      onRehydrateStorage: () => (state) => {
-        // After rehydration, check if a token still exists
-        if (state) {
-          state.isAuthenticated = !!getAuthToken()
-          if (!getAuthToken()) {
-            state.user = null
-          }
-        }
+      // Re-derive auth state from the token on every load. A persisted user
+      // without a token (logged out elsewhere / cleared storage) is discarded.
+      merge: (persisted, current) => {
+        const hasToken = !!getAuthToken()
+        // normalizeUser also upgrades users persisted in the older snake_case shape.
+        const user = hasToken ? normalizeUser((persisted as { user?: unknown } | null)?.user) : null
+        return { ...current, user, isAuthenticated: hasToken }
       },
     }
   )

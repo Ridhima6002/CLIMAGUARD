@@ -33,6 +33,10 @@ logger = logging.getLogger("climaguard")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
+# Safety net: scrub bot tokens / secrets from every log record, whatever its source
+from app.core.redaction import install_log_redaction  # noqa: E402
+install_log_redaction()
+
 
 # ---------------------------------------------------------------------------
 # Lifespan

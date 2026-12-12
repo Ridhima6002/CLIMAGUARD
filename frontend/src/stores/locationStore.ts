@@ -70,6 +70,18 @@ export const DEFAULT_LOCATION: ResolvedLocation = {
   isApproximate: false,
 }
 
+function isValidLocation(v: unknown): v is ResolvedLocation {
+  if (!v || typeof v !== 'object') return false
+  const l = v as Record<string, unknown>
+  const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n)
+  return finite(l.lat) && finite(l.lng)
+    && Math.abs(l.lat as number) <= 90 && Math.abs(l.lng as number) <= 180
+    && typeof l.city === 'string' && l.city.length > 0
+    && typeof l.country === 'string'
+    && typeof l.timezone === 'string'
+    && (l.source === 'gps' || l.source === 'manual' || l.source === 'default')
+}
+
 export const useLocationStore = create<LocationState>()(
   persist(
     (set) => ({
@@ -90,6 +102,14 @@ export const useLocationStore = create<LocationState>()(
     }),
     {
       name: 'climaguard-location',
+      version: 1,
+      // Persisted data may be from an older build, hand-edited or corrupt.
+      // Only accept a location that has the full, valid shape; otherwise keep the default.
+      merge: (persisted, current) => {
+        const loc = (persisted as { location?: unknown } | null)?.location
+        return isValidLocation(loc) ? { ...current, location: loc } : current
+      },
+      migrate: (persisted) => persisted as LocationState,
       // Only persist the resolved city-level location, NOT precise GPS coordinates
       partialize: (state) => ({
         location: {

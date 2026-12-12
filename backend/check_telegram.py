@@ -2,6 +2,7 @@
 import asyncio
 import httpx
 from app.core.config import settings
+from app.core.redaction import redact
 
 
 async def main():
@@ -25,7 +26,7 @@ async def main():
             print(f"RESULT: AUTH_FAILED")
             print(f"ERROR: {data.get('description')}")
     except Exception as e:
-        print(f"RESULT: NETWORK_ERROR — {e}")
+        print(f"RESULT: NETWORK_ERROR — {redact(e)}")
 
 
 asyncio.run(main())

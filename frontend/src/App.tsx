@@ -1,7 +1,8 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useLocation } from 'react-router-dom'
 import { useTheme } from '@/hooks/useTheme'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { LocationPicker } from '@/components/location/LocationPicker'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 
 // Public pages
 import { LandingPage }        from '@/pages/LandingPage'
@@ -26,12 +27,19 @@ import { NotFoundPage }        from '@/pages/NotFoundPage'
 
 export default function App() {
   useTheme() // apply day/night class on mount
+  const { pathname } = useLocation()
 
   return (
     <>
-      {/* Global location picker modal — renders over all pages */}
-      <LocationPicker />
+      {/* Global location picker modal — renders over all pages.
+          Isolated so a picker failure can never blank the page underneath. */}
+      <ErrorBoundary variant="silent" name="Location picker">
+        <LocationPicker />
+      </ErrorBoundary>
 
+      {/* Route-level boundary: a crashing page shows a recovery card and
+          resets automatically when the user navigates elsewhere. */}
+      <ErrorBoundary variant="app" name="Page" resetKeys={[pathname]}>
       <Routes>
       {/* ── Public (no auth required) ───────────────────────────── */}
       <Route path="/"                  element={<LandingPage />} />
@@ -69,6 +77,7 @@ export default function App() {
       {/* 404 */}
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
+      </ErrorBoundary>
     </>
   )
 }

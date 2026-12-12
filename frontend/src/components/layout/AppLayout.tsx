@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { SimulationBanner } from '@/components/ui/SimulationBanner'
 import { LocationButton } from '@/components/location/LocationPicker'
 import { APP_NAME, APP_MOTTO } from '@/lib/constants'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 
 interface NavItem {
   href: string
@@ -416,7 +417,10 @@ export function AppLayout() {
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet />
+          {/* Page-level boundary keeps the sidebar/header visible if a page crashes */}
+          <ErrorBoundary variant="page" name={currentLabel} resetKeys={[location.pathname]}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

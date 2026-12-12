@@ -1,4 +1,5 @@
 import { useState, lazy, Suspense } from 'react'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -112,15 +113,18 @@ export function DashboardPage() {
         <div className="absolute inset-0 bg-grid-lines opacity-40" />
 
         {/* 3D Skyline */}
-        <Suspense fallback={null}>
-          <MumbaiSkyline3D
-            isNight={isNight}
-            condition={observation?.weatherCondition ?? 'clear'}
-            floodLevel={floodRisk?.overallRisk.level}
-            heatLevel={heatRisk?.overallRisk.level}
-            className="absolute inset-0 w-full h-full"
-          />
-        </Suspense>
+        {/* WebGL may be unavailable or fail — degrade to the static background, never blank the page */}
+        <ErrorBoundary variant="silent" name="3D skyline">
+          <Suspense fallback={null}>
+            <MumbaiSkyline3D
+              isNight={isNight}
+              condition={observation?.weatherCondition ?? 'clear'}
+              floodLevel={floodRisk?.overallRisk.level}
+              heatLevel={heatRisk?.overallRisk.level}
+              className="absolute inset-0 w-full h-full"
+            />
+          </Suspense>
+        </ErrorBoundary>
 
         {/* Gradient overlay — text legibility */}
         <div className="absolute inset-0"

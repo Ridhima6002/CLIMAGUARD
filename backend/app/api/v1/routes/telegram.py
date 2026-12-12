@@ -18,6 +18,7 @@ from fastapi import APIRouter, Request, HTTPException, Header, Depends, Backgrou
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.redaction import redact
 from app.core.security import require_admin
 from app.services.telegram_bot import (
     bot_stats, validate_telegram_webhook_secret,
@@ -71,10 +72,10 @@ async def send_telegram_message(
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(url, json=payload)
             if not resp.is_success:
-                logger.warning(f"Telegram API error {resp.status_code}: {resp.text[:200]}")
+                logger.warning(f"Telegram API error {resp.status_code}: {redact(resp.text[:200])}")
             return resp.is_success
     except Exception as e:
-        logger.error(f"Failed to send Telegram message: {e}")
+        logger.error(f"Failed to send Telegram message: {redact(e)}")
         return False
 
 
@@ -321,19 +322,63 @@ async def telegram_status(actor: dict = Depends(require_admin)):
                         bot_stats.bot_name = bot_info.get("first_name")
                         bot_stats.bot_username = bot_info.get("username")
         except Exception as e:
-            logger.warning(f"Could not fetch bot info: {e}")
+            logger.warning(f"Could not fetch bot info: {redact(e)}")
+
+    # Ask Telegram for the REAL webhook state instead of trusting an in-memory
+    # flag (which resets on restart and can't see changes made elsewhere).
+    webhook = await _fetch_webhook_info()
+    if webhook["source"] == "telegram":
+        bot_stats.webhook_configured = webhook["configured"]
 
     return {
         "configured": True,
         "connected": bool(bot_info),
         "bot_name": bot_stats.bot_name,
         "bot_username": f"@{bot_stats.bot_username}" if bot_stats.bot_username else None,
-        "webhook_configured": bot_stats.webhook_configured,
+        # True only when Telegram itself reports a webhook URL. None = could not verify.
+        "webhook_configured": webhook["configured"],
+        "webhook_status_source": webhook["source"],          # "telegram" | "unavailable"
+        "webhook_host": webhook["host"],                     # domain only, never the full URL
+        "webhook_pending_updates": webhook["pending_updates"],
+        "webhook_last_error": webhook["last_error"],
+        # This backend has no long-polling loop: without a webhook the bot
+        # cannot receive messages sent to it.
+        "polling_available": False,
+        "can_receive_messages": webhook["configured"] is True,
         "last_update": bot_stats.last_update,
         "messages_processed": bot_stats.messages_processed,
         "started_at": bot_stats.started_at,
         # Token is NEVER included
     }
+
+
+async def _fetch_webhook_info() -> dict:
+    """Query Telegram getWebhookInfo. Never returns or logs the token."""
+    result = {"configured": None, "source": "unavailable", "host": None,
+              "pending_updates": None, "last_error": None}
+    try:
+        import httpx
+        from urllib.parse import urlparse
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(
+                f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/getWebhookInfo"
+            )
+        data = r.json() if r.is_success else {}
+        if data.get("ok"):
+            info = data.get("result") or {}
+            url = info.get("url") or ""
+            result.update(
+                configured=bool(url),
+                source="telegram",
+                host=urlparse(url).hostname if url else None,
+                pending_updates=info.get("pending_update_count"),
+                last_error=redact(info["last_error_message"]) if info.get("last_error_message") else None,
+            )
+        else:
+            logger.warning(f"getWebhookInfo failed with HTTP {r.status_code}")
+    except Exception as e:
+        logger.warning(f"Could not fetch webhook info: {redact(e)}")
+    return result
 
 
 # ── Set webhook ───────────────────────────────────────────────────────────────
@@ -380,7 +425,7 @@ async def set_webhook(
         else:
             return {"success": False, "description": data.get("description")}
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Telegram API error: {e}")
+        raise HTTPException(status_code=503, detail=f"Telegram API error: {redact(e)}")
 
 
 # ── Test message ──────────────────────────────────────────────────────────────

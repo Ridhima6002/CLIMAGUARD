@@ -137,8 +137,8 @@ function FacilityCard({ facility, isExpanded, onToggle }: {
 }) {
   const Icon = ICONS[facility.type as FacilityType] ?? Building2
   const color = FACILITY_TYPE_COLORS[facility.type] ?? '#35C6E8'
-  const vc = VERIFY_CONFIG[facility.verificationStatus]
-  const sc = STATUS_CONFIG[facility.operatingStatus]
+  const vc = VERIFY_CONFIG[facility.verificationStatus] ?? VERIFY_CONFIG.unverified
+  const sc = STATUS_CONFIG[facility.operatingStatus] ?? STATUS_CONFIG.unknown
 
   return (
     <motion.div

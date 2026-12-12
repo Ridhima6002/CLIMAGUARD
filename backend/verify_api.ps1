@@ -1,6 +1,6 @@
 # CLIMAGUARD end-to-end API verification
 $ErrorActionPreference = "Stop"
-$base = "http://localhost:8000"
+$base = "http://localhost:8001"
 
 Write-Host "`n=== 1. Health ===" -ForegroundColor Cyan
 $h = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 15

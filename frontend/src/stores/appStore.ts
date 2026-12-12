@@ -100,6 +100,23 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: 'climaguard-app',
+      version: 1,
+      // Validate persisted values so stale/corrupt localStorage can't break startup.
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<Pick<AppState, 'dayNightMode' | 'selectedCity'>>
+        const mode = p.dayNightMode
+        const validMode = mode === 'day' || mode === 'night' || mode === 'auto'
+        const city = p.selectedCity
+        const validCity = !!city && typeof city === 'object'
+          && typeof city.name === 'string'
+          && Number.isFinite(city.coordinates?.lat) && Number.isFinite(city.coordinates?.lng)
+        return {
+          ...current,
+          ...(validMode ? { dayNightMode: mode, resolvedTheme: getResolvedTheme(mode) } : {}),
+          ...(validCity ? { selectedCity: city } : {}),
+        }
+      },
+      migrate: (persisted) => persisted as AppState,
       partialize: (state) => ({
         dayNightMode: state.dayNightMode,
         selectedCity: state.selectedCity,

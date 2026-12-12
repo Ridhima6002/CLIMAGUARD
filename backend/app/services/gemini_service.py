@@ -58,6 +58,7 @@ async def ask_gemini(
     Falls back to rule-based response if Gemini is unavailable.
     """
     from app.core.config import settings
+    from app.core.redaction import redact
 
     if not settings.GEMINI_API_KEY:
         logger.warning("GEMINI_API_KEY not set — falling back to rule-based responses")
@@ -83,7 +84,7 @@ async def ask_gemini(
         return response.text
 
     except Exception as e:
-        logger.error(f"Gemini API error: {e}")
+        logger.error(f"Gemini API error: {redact(e)}")
         return _fallback_response(user_message, language)
 
 

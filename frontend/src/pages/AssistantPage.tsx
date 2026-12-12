@@ -93,6 +93,13 @@ function getGroundedResponse(query: string, lang: string, context: {
   return fallbacks[l] ?? fallbacks['en']
 }
 
+// Unique, monotonically increasing message ids (Date.now() can collide within 1 ms).
+let messageSeq = 0
+function nextMessageId(): string {
+  messageSeq += 1
+  return `${Date.now()}-${messageSeq}`
+}
+
 export function AssistantPage() {
   const [language, setLanguage] = useState('en')
   const [input, setInput] = useState('')
@@ -112,8 +119,13 @@ export function AssistantPage() {
     heatLevel:  heatRisk?.overallRisk.level,
   }
 
-  // Send greeting on first open
+  // Send greeting on first open. The ref guard makes this idempotent: React
+  // StrictMode intentionally re-runs mount effects in development, which
+  // previously produced two greetings with colliding ids (duplicate React keys).
+  const greetedRef = useRef(false)
   useEffect(() => {
+    if (greetedRef.current) return
+    greetedRef.current = true
     if (messages.length === 0) sendMessage('hello', true)
   }, [])
 
@@ -127,7 +139,7 @@ export function AssistantPage() {
 
     if (!silent) {
       const userMsg: Message = {
-        id: Date.now().toString(),
+        id: nextMessageId(),
         role: 'user',
         content: trimmed,
         timestamp: new Date().toISOString(),
@@ -144,7 +156,7 @@ export function AssistantPage() {
 
     const response = getGroundedResponse(trimmed, language, context)
     const assistantMsg: Message = {
-      id: (Date.now() + 1).toString(),
+      id: nextMessageId(),
       role: 'assistant',
       content: response,
       timestamp: new Date().toISOString(),

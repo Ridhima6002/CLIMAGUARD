@@ -5,7 +5,9 @@ POST /api/v1/telegram/webhook   — Receives updates from Telegram
 GET  /api/v1/telegram/status    — Bot health (admin only, never shows token)
 POST /api/v1/telegram/set-webhook — Configure webhook URL (admin only)
 POST /api/v1/telegram/test-message — Send a test message (admin only)
-POST /api/v1/telegram/polling/start — Start local polling (dev only)
+
+Local development uses long polling (app/services/telegram_poller.py), started
+automatically at app startup when Telegram has no webhook registered.
 
 Security:
   - Token is NEVER returned in any response.
@@ -19,6 +21,7 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.redaction import redact
+from app.services.telegram_poller import telegram_delivery
 from app.core.security import require_admin
 from app.services.telegram_bot import (
     bot_stats, validate_telegram_webhook_secret,
@@ -267,20 +270,34 @@ async def telegram_webhook(
     if not settings.TELEGRAM_BOT_TOKEN:
         raise HTTPException(status_code=503, detail="Telegram bot not configured.")
 
-    # Validate webhook secret if configured
-    if settings.TELEGRAM_WEBHOOK_SECRET:
+    secret = settings.TELEGRAM_WEBHOOK_SECRET
+    if settings.is_production and not secret:
+        # Fail closed: an unauthenticated webhook lets anyone forge bot updates.
+        logger.error("TELEGRAM_WEBHOOK_SECRET is not set; rejecting webhook request in production.")
+        raise HTTPException(status_code=503, detail="Webhook secret is not configured on the server.")
+
+    # Verify the secret header (always when a secret is configured; mandatory in production)
+    if secret:
         if not x_telegram_bot_api_secret_token or not validate_telegram_webhook_secret(
-            x_telegram_bot_api_secret_token, settings.TELEGRAM_WEBHOOK_SECRET
+            x_telegram_bot_api_secret_token, secret
         ):
             raise HTTPException(status_code=403, detail="Invalid webhook secret.")
+
+    # Polling and webhook delivery must never run at the same time.
+    if not telegram_delivery.webhook_delivery_allowed():
+        raise HTTPException(
+            status_code=409,
+            detail="Webhook delivery is disabled while long polling is active.",
+        )
 
     try:
         update = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body.")
 
-    # Process in background so Telegram doesn't time out
-    background_tasks.add_task(handle_telegram_update, update)
+    # Process in background so Telegram doesn't time out. process_update() dedupes
+    # (Telegram retries), drops unsupported/bot updates, then calls handle_telegram_update.
+    background_tasks.add_task(telegram_delivery.process_update, update, "webhook")
 
     return {"ok": True}
 
@@ -304,6 +321,11 @@ async def telegram_status(actor: dict = Depends(require_admin)):
             "webhook_configured": False,
             "last_update": None,
             "messages_processed": 0,
+            "mode_configured": settings.telegram_mode,
+            "active_mode": "none",
+            "delivery_state": "disabled",
+            "polling_running": False,
+            "can_receive_messages": False,
         }
 
     # Fetch bot info from Telegram API (safely)
@@ -341,10 +363,9 @@ async def telegram_status(actor: dict = Depends(require_admin)):
         "webhook_host": webhook["host"],                     # domain only, never the full URL
         "webhook_pending_updates": webhook["pending_updates"],
         "webhook_last_error": webhook["last_error"],
-        # This backend has no long-polling loop: without a webhook the bot
-        # cannot receive messages sent to it.
-        "polling_available": False,
-        "can_receive_messages": webhook["configured"] is True,
+        **telegram_delivery.status(),
+        "polling_available": settings.telegram_mode != "webhook",
+        "can_receive_messages": telegram_delivery.polling_running or webhook["configured"] is True,
         "last_update": bot_stats.last_update,
         "messages_processed": bot_stats.messages_processed,
         "started_at": bot_stats.started_at,
@@ -393,14 +414,31 @@ async def set_webhook(
     actor: dict = Depends(require_admin),
 ):
     """
-    Configure the Telegram webhook URL.
-    Use this in production to point Telegram at your server.
+    Configure the Telegram webhook URL (production delivery).
+    Polling is stopped first so the two delivery modes never run together.
     """
     if not settings.TELEGRAM_BOT_TOKEN:
         raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured.")
 
     if not payload.webhook_url.startswith("https://"):
         raise HTTPException(status_code=422, detail="Webhook URL must use HTTPS.")
+
+    if settings.is_production and not settings.TELEGRAM_WEBHOOK_SECRET:
+        raise HTTPException(
+            status_code=422,
+            detail="TELEGRAM_WEBHOOK_SECRET must be set before registering a webhook in production.",
+        )
+
+    if settings.telegram_mode == "polling":
+        raise HTTPException(
+            status_code=409,
+            detail="TELEGRAM_MODE=polling: webhook registration is disabled. "
+                   "Set TELEGRAM_MODE=auto or webhook to use a webhook.",
+        )
+
+    # Stop polling BEFORE Telegram starts pushing updates to the webhook.
+    was_polling = telegram_delivery.polling_running
+    await telegram_delivery.stop()
 
     try:
         import httpx
@@ -421,10 +459,14 @@ async def set_webhook(
 
         if data.get("ok"):
             bot_stats.webhook_configured = True
+            telegram_delivery.note_webhook_registered()
             return {"success": True, "description": data.get("description")}
-        else:
-            return {"success": False, "description": data.get("description")}
+        if was_polling:
+            telegram_delivery.start()   # registration failed: resume polling
+        return {"success": False, "description": redact(data.get("description"))}
     except Exception as e:
+        if was_polling:
+            telegram_delivery.start()
         raise HTTPException(status_code=503, detail=f"Telegram API error: {redact(e)}")
 
 

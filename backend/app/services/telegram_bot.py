@@ -248,6 +248,8 @@ def validate_telegram_webhook_secret(received: str, configured: str) -> bool:
     import hmac
     if not configured:
         return True
+    if not received:
+        return False
     return hmac.compare_digest(received.encode(), configured.encode())
 
 

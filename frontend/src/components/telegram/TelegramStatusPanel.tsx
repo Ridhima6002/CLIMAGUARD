@@ -24,6 +24,16 @@ interface BotStatus {
   webhook_pending_updates?: number | null
   webhook_last_error?: string | null
   can_receive_messages?: boolean
+  /** TELEGRAM_MODE setting, and what is actually delivering messages right now */
+  mode_configured?: 'auto' | 'polling' | 'webhook'
+  active_mode?: 'polling' | 'webhook' | 'none'
+  delivery_state?: 'stopped' | 'starting' | 'polling' | 'webhook' | 'conflict' | 'error' | 'disabled'
+  polling_running?: boolean
+  conflict?: string | null
+  last_successful_update?: string | null
+  last_successful_poll?: string | null
+  last_error?: string | null
+  last_error_at?: string | null
   last_update?: string
   messages_processed?: number
   started_at?: string
@@ -133,14 +143,16 @@ export function TelegramStatusPanel() {
             {/* Bot info */}
             <div className="grid grid-cols-2 gap-2">
               {[
-                ['Bot Name',    status.bot_name ?? '—'],
-                ['Username',    status.bot_username ?? '—'],
+                ['Bot',          status.connected ? `Connected${status.bot_username ? ` (${status.bot_username})` : ''}` : 'Not connected'],
+                ['Mode',         `${status.active_mode ?? 'none'}${status.mode_configured ? ` (setting: ${status.mode_configured})` : ''}`],
+                ['Polling',      status.polling_running ? 'Running' : `Stopped${status.delivery_state && status.delivery_state !== 'stopped' ? ` (${status.delivery_state})` : ''}`],
                 ['Webhook',     status.webhook_configured === true
                                   ? `Configured${status.webhook_host ? ` (${status.webhook_host})` : ''}`
                                   : status.webhook_configured === false
-                                    ? 'NOT configured'
+                                    ? 'Not configured'
                                     : 'Unknown (could not query Telegram)'],
-                ['Messages',    String(status.messages_processed ?? 0)],
+                ['Messages',     String(status.messages_processed ?? 0)],
+                ['Last successful update', status.last_successful_update ? formatTimeAgo(status.last_successful_update) : 'None yet'],
               ].map(([label, value]) => (
                 <div key={label} className="p-2.5 rounded-xl"
                   style={{ background: 'rgba(53,198,232,0.04)', border: '1px solid rgba(53,198,232,0.08)' }}>
@@ -150,20 +162,34 @@ export function TelegramStatusPanel() {
               ))}
             </div>
 
-            {status.webhook_configured !== true && (
+            {status.can_receive_messages === false && (
               <div className="flex items-start gap-2 p-2.5 rounded-xl"
                 style={{ background: 'rgba(255,181,71,0.05)', border: '1px solid rgba(255,181,71,0.15)' }}>
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
                 <p className="text-2xs text-amber-400/80">
-                  The bot cannot receive messages yet: no webhook is registered with Telegram and this
-                  backend has no polling mode. Messages sent to the bot will not get a reply until a public
-                  HTTPS webhook is configured below.
+                  The bot is not receiving messages right now: no webhook is registered and polling is not running
+                  {status.delivery_state ? ` (state: ${status.delivery_state})` : ''}.
+                  In local development, restart the backend with <code>TELEGRAM_MODE=auto</code> or <code>polling</code>.
                 </p>
               </div>
             )}
 
+            {status.conflict && (
+              <div className="flex items-start gap-2 p-2.5 rounded-xl"
+                style={{ background: 'rgba(255,107,107,0.05)', border: '1px solid rgba(255,107,107,0.2)' }}>
+                <XCircle className="w-3.5 h-3.5 text-danger-400 flex-shrink-0 mt-0.5" />
+                <p className="text-2xs text-danger-400">Delivery conflict: {status.conflict}</p>
+              </div>
+            )}
+
+            {status.last_error && (
+              <p className="text-2xs text-amber-400/80 break-words">
+                Last error{status.last_error_at ? ` (${formatTimeAgo(status.last_error_at)})` : ''}: {status.last_error}
+              </p>
+            )}
+
             {status.webhook_last_error && (
-              <p className="text-2xs text-danger-400">Last webhook delivery error (from Telegram): {status.webhook_last_error}</p>
+              <p className="text-2xs text-danger-400 break-words">Last webhook delivery error (from Telegram): {status.webhook_last_error}</p>
             )}
 
             {status.last_update && (
@@ -187,9 +213,10 @@ export function TelegramStatusPanel() {
         <div className="card-dark p-5">
           <p className="text-xs font-semibold uppercase tracking-widest text-white/30 mb-3">Webhook Configuration</p>
           <p className="text-xs text-white/35 mb-3">
-            Telegram delivers messages to the bot only through a webhook: a public HTTPS URL that
-            reaches this backend's /api/v1/telegram/webhook endpoint. A localhost URL will not work; for
-            local development, expose the backend with an HTTPS tunnel and register that URL here.
+            Production delivery: register a public HTTPS URL that reaches this backend's
+            /api/v1/telegram/webhook endpoint. Registering a webhook stops local polling; Telegram never
+            runs both. Local development does not need this: with TELEGRAM_MODE=auto the backend polls
+            Telegram automatically whenever no webhook is registered.
           </p>
           <div className="flex gap-2">
             <input value={webhookUrl} onChange={e => setWebhookUrl(e.target.value)}

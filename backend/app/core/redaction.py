@@ -14,6 +14,9 @@ import re
 
 # bot<digits>:<35-ish url-safe chars>  — Telegram token format
 _TOKEN_PATTERN = re.compile(r"bot\d{5,}:[A-Za-z0-9_-]{20,}")
+# Any Telegram Bot API URL (they embed the token and are never useful in logs)
+_TELEGRAM_URL_PATTERN = re.compile(r"https?://api\.telegram\.org/\S*", re.IGNORECASE)
+TELEGRAM_URL_PLACEHOLDER = "<telegram-api-url>"
 # A bare token not prefixed with "bot"
 _BARE_TOKEN_PATTERN = re.compile(r"\b\d{5,}:[A-Za-z0-9_-]{30,}\b")
 # API keys passed as URL query parameters (e.g. Gemini ?key=...)
@@ -42,6 +45,7 @@ def redact(value: object) -> str:
     text = str(value)
     for secret in _configured_secrets():
         text = text.replace(secret, REDACTED)
+    text = _TELEGRAM_URL_PATTERN.sub(TELEGRAM_URL_PLACEHOLDER, text)
     text = _TOKEN_PATTERN.sub(f"bot{REDACTED}", text)
     text = _BARE_TOKEN_PATTERN.sub(REDACTED, text)
     text = _QUERY_KEY_PATTERN.sub(rf"\1{REDACTED}", text)

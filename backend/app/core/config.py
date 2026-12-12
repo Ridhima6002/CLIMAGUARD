@@ -51,6 +51,21 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
 
     @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.strip().lower() in ("production", "prod")
+
+    @property
+    def is_development(self) -> bool:
+        """Local development only (not 'test' or 'production') — the only env where auto-mode polls."""
+        return self.APP_ENV.strip().lower() in ("development", "dev", "local")
+
+    @property
+    def telegram_mode(self) -> str:
+        """Normalised TELEGRAM_MODE; unknown values fall back to 'auto'."""
+        mode = (self.TELEGRAM_MODE or "auto").strip().lower()
+        return mode if mode in ("auto", "polling", "webhook") else "auto"
+
+    @property
     def cors_origins_list(self) -> List[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
 
@@ -81,7 +96,18 @@ class Settings(BaseSettings):
 
     # Telegram Bot — token is NEVER logged or returned in API responses
     TELEGRAM_BOT_TOKEN: str = ""
-    TELEGRAM_WEBHOOK_SECRET: str = ""   # optional — set to validate webhook requests
+    TELEGRAM_WEBHOOK_SECRET: str = ""   # REQUIRED in production; optional in development
+    # Delivery mode:
+    #   auto    — development: long polling when no webhook is registered with Telegram;
+    #             production: webhook only (never polls)
+    #   polling — always long-poll (refuses to start if Telegram has an active webhook)
+    #   webhook — webhook only; the poller never starts
+    TELEGRAM_MODE: str = "auto"
+    TELEGRAM_POLL_TIMEOUT_SECONDS: int = 30        # getUpdates long-poll duration
+    TELEGRAM_OFFSET_FILE: str = ".telegram_offset.json"   # persisted update offset
+    # Updates whose message is older than this are acknowledged but not answered
+    # (e.g. messages that queued up while the backend was off). 0 disables the check.
+    TELEGRAM_STALE_UPDATE_SECONDS: int = 300
 
     # Google Gemini — AI assistant (web + Telegram bot)
     GEMINI_API_KEY: str = ""

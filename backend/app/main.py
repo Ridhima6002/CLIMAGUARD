@@ -19,6 +19,8 @@ from app.api.v1.routes.responders import router as responders_router
 from app.api.v1.routes.auth import router as auth_router
 from app.api.v1.routes.analytics import router as analytics_router
 from app.api.v1.routes.telegram import router as telegram_router
+from app.api.v1.routes.telegram import handle_telegram_update as telegram_handler
+from app.services.telegram_poller import telegram_delivery
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -52,9 +54,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Database initialisation warning: {e}")
 
+    # Telegram delivery (long polling in local development). Runs as a background
+    # task that never blocks or fails startup; see app/services/telegram_poller.py.
+    telegram_delivery.configure(telegram_handler)
+    telegram_delivery.start()
+
     yield
 
     logger.info("CLIMAGUARD backend shutting down.")
+    await telegram_delivery.stop()
 
 
 # ---------------------------------------------------------------------------

@@ -69,3 +69,5 @@ minio_data/
 backend/tg_*.txt
 __pycache__/
 .pytest_cache/
+backend/.telegram_offset.json
+.telegram_offset.json

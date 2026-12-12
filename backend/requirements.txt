@@ -24,7 +24,7 @@ alembic==1.14.0
 aiosqlite==0.20.0        # SQLite async driver (default local)
 
 # PostgreSQL drivers — only needed when using PostgreSQL
-# asyncpg==0.30.0
+asyncpg==0.30.0
 # psycopg2-binary==2.9.10
 
 # -----------------------------------------------------------------------------

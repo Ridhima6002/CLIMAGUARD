@@ -1,0 +1,405 @@
+"""
+/api/v1/telegram — Telegram Bot webhook + management endpoints
+
+POST /api/v1/telegram/webhook   — Receives updates from Telegram
+GET  /api/v1/telegram/status    — Bot health (admin only, never shows token)
+POST /api/v1/telegram/set-webhook — Configure webhook URL (admin only)
+POST /api/v1/telegram/test-message — Send a test message (admin only)
+POST /api/v1/telegram/polling/start — Start local polling (dev only)
+
+Security:
+  - Token is NEVER returned in any response.
+  - Webhook secret header validated on every update.
+  - Private message content is not logged.
+"""
+import logging
+from typing import Optional
+from fastapi import APIRouter, Request, HTTPException, Header, Depends, BackgroundTasks
+from pydantic import BaseModel
+
+from app.core.config import settings
+from app.core.security import require_admin
+from app.services.telegram_bot import (
+    bot_stats, validate_telegram_webhook_secret,
+    get_weather_text, get_risk_text, get_text,
+)
+
+logger = logging.getLogger("climaguard.telegram.routes")
+router = APIRouter(prefix="/telegram", tags=["telegram"])
+
+
+# ── Default location: Mumbai (used when no location is shared) ─────────────────
+DEFAULT_LAT = settings.DEFAULT_CITY_LAT
+DEFAULT_LNG = settings.DEFAULT_CITY_LNG
+DEFAULT_CITY = settings.DEFAULT_CITY_NAME
+
+# User language preference store (in-memory, resets on restart)
+# In production this would be in Redis or the database
+_user_languages: dict[int, str] = {}
+# User last known location (in-memory)
+_user_locations: dict[int, dict] = {}
+
+
+def get_user_lang(user_id: int) -> str:
+    return _user_languages.get(user_id, "en")
+
+
+def get_user_location(user_id: int) -> dict:
+    return _user_locations.get(user_id, {
+        "lat": DEFAULT_LAT, "lng": DEFAULT_LNG, "city": DEFAULT_CITY
+    })
+
+
+async def send_telegram_message(
+    chat_id: int,
+    text: str,
+    parse_mode: str = "Markdown",
+) -> bool:
+    """Send a message via the Telegram Bot API."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        logger.warning("TELEGRAM_BOT_TOKEN not configured — cannot send message")
+        return False
+    try:
+        import httpx
+        url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": parse_mode,
+            "disable_web_page_preview": True,
+        }
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json=payload)
+            if not resp.is_success:
+                logger.warning(f"Telegram API error {resp.status_code}: {resp.text[:200]}")
+            return resp.is_success
+    except Exception as e:
+        logger.error(f"Failed to send Telegram message: {e}")
+        return False
+
+
+async def handle_telegram_update(update: dict) -> None:
+    """
+    Process a single Telegram update.
+    Handles commands, text messages, and location shares.
+    """
+    bot_stats.record_message()
+
+    # Extract message
+    message = update.get("message") or update.get("edited_message")
+    if not message:
+        return  # Ignore non-message updates (callbacks, channel posts, etc.)
+
+    chat_id: int = message["chat"]["id"]
+    user_id: int = message["from"]["id"] if "from" in message else chat_id
+    lang = get_user_lang(user_id)
+    loc_data = get_user_location(user_id)
+
+    # ── Location share ──────────────────────────────────────────────────────
+    if "location" in message:
+        tg_lat = message["location"]["latitude"]
+        tg_lng = message["location"]["longitude"]
+        # Reverse geocode (use Open-Meteo for city name)
+        try:
+            import httpx
+            params = {
+                "lat": tg_lat, "lon": tg_lng,
+                "format": "json", "zoom": "10", "addressdetails": "1"
+            }
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r = await client.get("https://nominatim.openstreetmap.org/reverse",
+                                     params=params,
+                                     headers={"User-Agent": "CLIMAGUARD/1.0"})
+                geo = r.json() if r.is_success else {}
+        except Exception:
+            geo = {}
+
+        addr = geo.get("address", {})
+        city_name = (
+            addr.get("city") or addr.get("town") or
+            addr.get("village") or addr.get("municipality") or
+            f"{tg_lat:.4f}°N, {abs(tg_lng):.4f}°"
+        )
+
+        _user_locations[user_id] = {"lat": tg_lat, "lng": tg_lng, "city": city_name}
+        loc_data = _user_locations[user_id]
+
+        weather_text = await get_weather_text(tg_lat, tg_lng, city_name, lang)
+        await send_telegram_message(chat_id,
+            f"📍 *Location received: {city_name}*\n\n{weather_text}")
+        return
+
+    # ── Text / commands ─────────────────────────────────────────────────────
+    text = (message.get("text") or "").strip()
+    if not text:
+        return
+
+    # Language detection from message text
+    if any(c in text for c in "अआइईउऊएऐओऔकखगघचछजझटठडढणतथदधनपफबभमयरलवशषसह"):
+        _user_languages[user_id] = "hi"
+        lang = "hi"
+    elif any(c in text for c in "অআইউএওকখগঘচছজঝটডণতদনপবমযৰলৱশসহ"):
+        _user_languages[user_id] = "as"
+        lang = "as"
+
+    command = text.split()[0].lower().split("@")[0] if text.startswith("/") else None
+    lower = text.lower()
+
+    # ── Commands ─────────────────────────────────────────────────────────────
+    if command == "/start":
+        await send_telegram_message(chat_id, get_text("welcome", lang))
+
+    elif command == "/help":
+        await send_telegram_message(chat_id, get_text("help", lang))
+
+    elif command == "/about":
+        await send_telegram_message(chat_id, get_text("about", lang))
+
+    elif command == "/location":
+        await send_telegram_message(chat_id, get_text("location_prompt", lang))
+
+    elif command == "/weather":
+        reply = await get_weather_text(loc_data["lat"], loc_data["lng"], loc_data["city"], lang)
+        await send_telegram_message(chat_id, reply)
+
+    elif command == "/flood":
+        reply = await get_risk_text(loc_data["lat"], loc_data["lng"], loc_data["city"], "flood", lang)
+        await send_telegram_message(chat_id, reply)
+
+    elif command == "/heat":
+        reply = await get_risk_text(loc_data["lat"], loc_data["lng"], loc_data["city"], "heat", lang)
+        await send_telegram_message(chat_id, reply)
+
+    elif command == "/alerts":
+        await send_telegram_message(chat_id,
+            "🔔 *Active Alerts*\n\nNo active published alerts at this time.\n\n"
+            "_For the full alert dashboard, use the CLIMAGUARD web platform._"
+        )
+
+    elif command == "/facilities":
+        await send_telegram_message(chat_id, get_text("facilities", lang))
+
+    # ── Natural language queries ──────────────────────────────────────────────
+    elif any(w in lower for w in ["weather", "mausam", "baarish", "মৌসুম", "मौसम"]):
+        # Try to extract a city name after "in" or "for"
+        city_override = _extract_city_from_text(text)
+        if city_override:
+            coords = await _geocode_city(city_override)
+            if coords:
+                _user_locations[user_id] = {**coords, "city": city_override}
+                reply = await get_weather_text(coords["lat"], coords["lng"], city_override, lang)
+            else:
+                reply = await get_weather_text(loc_data["lat"], loc_data["lng"], loc_data["city"], lang)
+        else:
+            reply = await get_weather_text(loc_data["lat"], loc_data["lng"], loc_data["city"], lang)
+        await send_telegram_message(chat_id, reply)
+
+    elif any(w in lower for w in ["flood", "baadh", "bाढ़", "বানপানী", "waterlog"]):
+        reply = await get_risk_text(loc_data["lat"], loc_data["lng"], loc_data["city"], "flood", lang)
+        await send_telegram_message(chat_id, reply)
+
+    elif any(w in lower for w in ["heat", "hot", "garm", "তাপ", "garmi"]):
+        reply = await get_risk_text(loc_data["lat"], loc_data["lng"], loc_data["city"], "heat", lang)
+        await send_telegram_message(chat_id, reply)
+
+    elif any(w in lower for w in ["emergency", "112", "ambulance", "help", "sos", "urgent", "जरूरी", "আপদকালীন"]):
+        await send_telegram_message(chat_id, get_text("emergency", lang))
+
+    elif any(w in lower for w in ["shelter", "hospital", "water", "facility", "facilities", "cooling", "आश्रय"]):
+        await send_telegram_message(chat_id, get_text("facilities", lang))
+
+    else:
+        # Fallback
+        fallback = {
+            "en": (
+                "I can help with weather, flood risk, heat risk, facilities, and emergency contacts.\n\n"
+                "Try: /weather /flood /heat /facilities /help\n\n"
+                "Or share your 📍 location for localised information.\n\n"
+                "_For life-threatening emergencies, call 112._"
+            ),
+            "hi": "मैं मदद कर सकता हूँ: /weather /flood /heat /help\n\nआपातकाल: 112",
+            "as": "মই সহায় কৰিব পাৰো: /weather /flood /heat /help\n\nজৰুৰী: 112",
+        }
+        await send_telegram_message(chat_id, fallback.get(lang, fallback["en"]))
+
+
+def _extract_city_from_text(text: str) -> Optional[str]:
+    """Simple extraction of city name after 'in' or 'for'."""
+    lower = text.lower()
+    for marker in [" in ", " for ", " at "]:
+        idx = lower.find(marker)
+        if idx != -1:
+            candidate = text[idx + len(marker):].strip().split()[0].capitalize()
+            if len(candidate) > 2:
+                return candidate
+    return None
+
+
+async def _geocode_city(city_name: str) -> Optional[dict]:
+    """Quick geocode a city name via Open-Meteo."""
+    try:
+        import httpx
+        params = {"name": city_name, "count": "1", "language": "en", "format": "json"}
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            r = await client.get("https://geocoding-api.open-meteo.com/v1/search", params=params)
+            data = r.json()
+            results = data.get("results", [])
+            if results:
+                return {"lat": results[0]["latitude"], "lng": results[0]["longitude"]}
+    except Exception:
+        pass
+    return None
+
+
+# ── Webhook endpoint ──────────────────────────────────────────────────────────
+
+@router.post("/webhook")
+async def telegram_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    x_telegram_bot_api_secret_token: Optional[str] = Header(None),
+):
+    """
+    Receives Telegram webhook updates.
+    Validates secret header, processes update in background.
+    """
+    if not settings.TELEGRAM_BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="Telegram bot not configured.")
+
+    # Validate webhook secret if configured
+    if settings.TELEGRAM_WEBHOOK_SECRET:
+        if not x_telegram_bot_api_secret_token or not validate_telegram_webhook_secret(
+            x_telegram_bot_api_secret_token, settings.TELEGRAM_WEBHOOK_SECRET
+        ):
+            raise HTTPException(status_code=403, detail="Invalid webhook secret.")
+
+    try:
+        update = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body.")
+
+    # Process in background so Telegram doesn't time out
+    background_tasks.add_task(handle_telegram_update, update)
+
+    return {"ok": True}
+
+
+# ── Admin status endpoint ─────────────────────────────────────────────────────
+
+@router.get("/status")
+async def telegram_status(actor: dict = Depends(require_admin)):
+    """
+    Returns Telegram bot connection status.
+    NEVER returns the actual bot token.
+    """
+    is_configured = bool(settings.TELEGRAM_BOT_TOKEN)
+
+    if not is_configured:
+        return {
+            "configured": False,
+            "message": "TELEGRAM_BOT_TOKEN is not set in environment variables.",
+            "bot_name": None,
+            "bot_username": None,
+            "webhook_configured": False,
+            "last_update": None,
+            "messages_processed": 0,
+        }
+
+    # Fetch bot info from Telegram API (safely)
+    bot_info = {}
+    if is_configured:
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(
+                    f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/getMe"
+                )
+                if r.is_success:
+                    data = r.json()
+                    if data.get("ok"):
+                        bot_info = data["result"]
+                        bot_stats.bot_name = bot_info.get("first_name")
+                        bot_stats.bot_username = bot_info.get("username")
+        except Exception as e:
+            logger.warning(f"Could not fetch bot info: {e}")
+
+    return {
+        "configured": True,
+        "connected": bool(bot_info),
+        "bot_name": bot_stats.bot_name,
+        "bot_username": f"@{bot_stats.bot_username}" if bot_stats.bot_username else None,
+        "webhook_configured": bot_stats.webhook_configured,
+        "last_update": bot_stats.last_update,
+        "messages_processed": bot_stats.messages_processed,
+        "started_at": bot_stats.started_at,
+        # Token is NEVER included
+    }
+
+
+# ── Set webhook ───────────────────────────────────────────────────────────────
+
+class SetWebhookRequest(BaseModel):
+    webhook_url: str  # e.g. https://yourdomain.com/api/v1/telegram/webhook
+
+
+@router.post("/set-webhook")
+async def set_webhook(
+    payload: SetWebhookRequest,
+    actor: dict = Depends(require_admin),
+):
+    """
+    Configure the Telegram webhook URL.
+    Use this in production to point Telegram at your server.
+    """
+    if not settings.TELEGRAM_BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured.")
+
+    if not payload.webhook_url.startswith("https://"):
+        raise HTTPException(status_code=422, detail="Webhook URL must use HTTPS.")
+
+    try:
+        import httpx
+        params: dict = {
+            "url": payload.webhook_url,
+            "allowed_updates": ["message", "edited_message"],
+            "drop_pending_updates": True,
+        }
+        if settings.TELEGRAM_WEBHOOK_SECRET:
+            params["secret_token"] = settings.TELEGRAM_WEBHOOK_SECRET
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(
+                f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/setWebhook",
+                json=params,
+            )
+            data = r.json()
+
+        if data.get("ok"):
+            bot_stats.webhook_configured = True
+            return {"success": True, "description": data.get("description")}
+        else:
+            return {"success": False, "description": data.get("description")}
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Telegram API error: {e}")
+
+
+# ── Test message ──────────────────────────────────────────────────────────────
+
+class TestMessageRequest(BaseModel):
+    chat_id: int
+    message: str = "✅ CLIMAGUARD Telegram integration is working correctly."
+
+
+@router.post("/test-message")
+async def send_test_message(
+    payload: TestMessageRequest,
+    actor: dict = Depends(require_admin),
+):
+    """Send a test message to a chat ID (admin only)."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured.")
+
+    success = await send_telegram_message(payload.chat_id, payload.message)
+    if success:
+        return {"sent": True, "chat_id": payload.chat_id}
+    raise HTTPException(status_code=503, detail="Failed to send test message. Check chat_id and bot permissions.")

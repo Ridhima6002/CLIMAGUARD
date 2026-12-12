@@ -1,0 +1,69 @@
+# =============================================================================
+# CLIMAGUARD .gitignore
+# =============================================================================
+
+# Environment — NEVER commit credentials
+.env
+.env.local
+.env.*.local
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+
+# Backend
+backend/.venv/
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/**/*.pyc
+backend/**/*.pyo
+backend/*.db
+backend/*.sqlite
+
+# ML / models
+ml-engine/models/*.pkl
+ml-engine/models/*.joblib
+ml-engine/models/*.h5
+ml-engine/mlruns/
+
+# Data / geospatial (large binary files)
+geospatial/data/*.tif
+geospatial/data/*.geotiff
+geospatial/data/*.shp
+geospatial/data/*.dbf
+geospatial/data/*.shx
+
+# Logs
+*.log
+logs/
+
+# Docker volumes
+.docker/
+
+# IDE
+.vscode/settings.json
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test coverage
+coverage/
+.coverage
+htmlcov/
+
+# Build artifacts
+*.egg-info/
+dist/
+build/
+
+# MinIO data
+minio_data/
+
+# Local diagnostic output (may contain sensitive API responses)
+backend/tg_*.txt

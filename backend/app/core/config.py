@@ -1,0 +1,101 @@
+"""
+CLIMAGUARD Backend Configuration
+Loaded from environment variables via pydantic-settings.
+The .env file path is resolved relative to THIS file's directory,
+so it works regardless of where uvicorn is launched from.
+"""
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Absolute path to backend/.env — works from any working directory
+_ENV_FILE = Path(__file__).resolve().parent.parent.parent / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(_ENV_FILE),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",   # ignore unknown env vars silently
+    )
+
+    # App
+    APP_NAME: str = "CLIMAGUARD"
+    APP_ENV: str = "development"
+    APP_DEBUG: bool = True
+    APP_SECRET_KEY: str = "change-me-in-production"
+    APP_VERSION: str = "0.1.0"
+
+    # Database
+    DATABASE_URL: str = "sqlite+aiosqlite:///./climaguard_demo.db"
+    DATABASE_SYNC_URL: str = "sqlite:///./climaguard_demo.db"
+
+    # Redis
+    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_CACHE_TTL: int = 300
+
+    # Celery
+    CELERY_BROKER_URL: str = "redis://localhost:6379/1"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
+
+    # Auth / JWT
+    JWT_SECRET_KEY: str = "change-me-jwt-secret"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+
+    # CORS
+    CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
+
+    # Weather / data sources
+    OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1"
+    IMD_API_URL: str = ""
+    IMD_API_KEY: str = ""
+    NASA_EARTHDATA_USERNAME: str = ""
+    NASA_EARTHDATA_PASSWORD: str = ""
+
+    # Object storage
+    S3_ENDPOINT_URL: str = "http://localhost:9000"
+    S3_ACCESS_KEY: str = "minioadmin"
+    S3_SECRET_KEY: str = "minioadmin"
+    S3_BUCKET_EVIDENCE: str = "climaguard-evidence"
+    S3_BUCKET_GEOSPATIAL: str = "climaguard-geospatial"
+
+    # Rate limiting
+    RATE_LIMIT_DEFAULT: str = "100/minute"
+    RATE_LIMIT_AUTH: str = "10/minute"
+    RATE_LIMIT_INCIDENT_SUBMIT: str = "5/minute"
+
+    # LLM
+    LLM_PROVIDER: str = "openai"
+    LLM_API_KEY: str = ""
+    LLM_MODEL: str = "gpt-4o"
+    LLM_MAX_TOKENS: int = 1024
+
+    # Telegram Bot — token is NEVER logged or returned in API responses
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_WEBHOOK_SECRET: str = ""   # optional — set to validate webhook requests
+
+    # Google Gemini — AI assistant (web + Telegram bot)
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.0-flash-lite"
+
+    # Default city
+    DEFAULT_CITY_LAT: float = 19.0760
+    DEFAULT_CITY_LNG: float = 72.8777
+    DEFAULT_CITY_NAME: str = "Mumbai"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

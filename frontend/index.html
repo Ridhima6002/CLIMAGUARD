@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Primary Meta -->
+    <title>CLIMAGUARD — Climate Intelligence, Early Warning & Community Resilience</title>
+    <meta name="description" content="CLIMAGUARD is a real-time climate intelligence and community disaster response platform for Mumbai and Indian cities. Detect. Alert. Guide. Respond." />
+    <meta name="keywords" content="climate intelligence, disaster response, flood risk, heat risk, Mumbai, early warning, urban resilience" />
+    <meta name="author" content="CLIMAGUARD" />
+
+    <!-- Open Graph -->
+    <meta property="og:title" content="CLIMAGUARD — Climate Intelligence & Early Warning" />
+    <meta property="og:description" content="Real-time climate risk intelligence and community disaster response for Mumbai." />
+    <meta property="og:type" content="website" />
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- MapLibre GL CSS -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    />
+
+    <!-- Preload critical resources -->
+    <link rel="preload" href="/fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin />
+
+    <style>
+      /* Prevent flash of unstyled content */
+      html {
+        background-color: #08111F;
+        color: #E2E8F0;
+      }
+      /* Custom scrollbar for dark mode */
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #101D2D;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #204055;
+        border-radius: 3px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #35C6E8;
+      }
+    </style>
+  </head>
+  <body class="antialiased font-sans">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

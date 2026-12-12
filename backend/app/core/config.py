@@ -48,7 +48,13 @@ class Settings(BaseSettings):
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # CORS
-    CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    # Comma-separated browser origins allowed to call this API. The CORS_ORIGINS
+    # environment variable REPLACES this default entirely, so include every origin
+    # you need (local dev + deployed frontend) when setting it on the host.
+    CORS_ORIGINS: str = (
+        "http://localhost:5173,http://localhost:3000,"
+        "https://climaguard-theta.vercel.app"
+    )
 
     @property
     def is_production(self) -> bool:
@@ -67,7 +73,9 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
+        # Browsers send Origin without a trailing slash, so "https://x.app/" would never
+        # match; also drop empty entries (e.g. from a trailing comma).
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     # Weather / data sources
     OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1"

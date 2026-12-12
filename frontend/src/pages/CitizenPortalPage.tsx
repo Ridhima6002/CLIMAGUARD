@@ -7,6 +7,7 @@ import {
   MapPin, Shield, Languages, Phone, Zap, ChevronRight
 } from 'lucide-react'
 import { useWeather } from '@/hooks/useWeather'
+import { API_BASE_URL } from '@/services/apiClient'
 import { useTheme } from '@/hooks/useTheme'
 import { computeFloodRisk, computeHeatRisk } from '@/services/riskEngine'
 import { RiskBadge, RiskMeter } from '@/components/ui/RiskBadge'
@@ -43,7 +44,7 @@ export function CitizenPortalPage() {
     setTracking(true)
     try {
       const clean = incidentRef.toUpperCase().replace('CG-', '').trim()
-      const res = await fetch(`/api/v1/incidents/track/${clean}`)
+      const res = await fetch(`${API_BASE_URL}/incidents/track/${clean}`)
       if (res.ok) {
         const data = await res.json()
         setTrackingResult({ found: true, message: `Status: ${data.status.replace(/_/g, ' ')} · Category: ${data.category.replace(/_/g, ' ')}` })

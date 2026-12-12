@@ -67,3 +67,5 @@ minio_data/
 
 # Local diagnostic output (may contain sensitive API responses)
 backend/tg_*.txt
+__pycache__/
+.pytest_cache/
